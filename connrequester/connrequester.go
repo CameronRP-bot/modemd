@@ -1,8 +1,10 @@
 package connrequester
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"net"
 	"os/exec"
 	"strings"
 	"time"
@@ -20,6 +22,8 @@ const (
 	wifiInterface = "wlan0"
 
 	pingTimeout = 5
+
+	dnsTimeout = 15 * time.Second
 )
 
 var (
@@ -29,6 +33,11 @@ var (
 	hosts                   = []string{
 		"8.8.8.8",
 		"8.8.4.4",
+	}
+	dnsCheckHosts = []string{
+		"google.com",
+		"cloudflare.com",
+		"api.cacophony.org.nz",
 	}
 )
 
@@ -135,12 +144,20 @@ func CheckConnection() bool {
 	return pingAllHosts("") && checkDNS()
 }
 
+// checkDNS uses Go's resolver rather than nslookup. nslookup gives up when the
+// first nameserver refuses the query, which happens when the modem is listed
+// first but has no data connection, even though the WiFi nameserver works.
+// The resolver moves on to the next nameserver instead.
 func checkDNS() bool {
-	res := exec.Command("nslookup", "google.com", "-timeout=5", "-retry=3").Run() == nil
-	if !res {
-		log.Println("DNS lookup failed")
-	}
-	return res
+	return anyHostResponds(dnsCheckHosts, dnsTimeout, func(host string) bool {
+		ctx, cancel := context.WithTimeout(context.Background(), dnsTimeout)
+		defer cancel()
+		if _, err := net.DefaultResolver.LookupHost(ctx, host); err != nil {
+			log.Printf("DNS lookup failed: %v", err)
+			return false
+		}
+		return true
+	})
 }
 
 func pingAllHosts(interfaceName string) bool {
